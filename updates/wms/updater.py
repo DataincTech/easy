@@ -47,7 +47,12 @@ LOG_FILE = f"{LOG_DIR}/updater.log"
 BACKUP_DIR = f"{BASE_DIR}/backups"
 ROLLBACK_FILE = f"{BASE_DIR}/rollback.json"
 
-VERSION_JSON_URL = "https://raw.githubusercontent.com/DataincTech/easy/main/updates/wms/latest.json"
+VERSION_JSON_URL_PRODUCTION = (
+    "https://raw.githubusercontent.com/DataincTech/easy/main/updates/wms/latest.json"
+)
+VERSION_JSON_URL_HOMOLOG = (
+    "https://raw.githubusercontent.com/DataincTech/easy/main/updates/wms/latest-homolog.json"
+)
 VERSION_TAGS_URL = "https://github.com/DataincTech/datainc-wms/tags"
 # API Contents (repo privado — requer GITHUB_TOKEN/GH_TOKEN)
 EASY_CLI_URL = (
@@ -127,6 +132,24 @@ def load_env_file(path):
                 continue
             key, value = line.split("=", 1)
             os.environ.setdefault(key, value)
+
+
+def resolve_version_json_url():
+    """
+    Produção: latest.json (padrão).
+    Homolog/sandbox: latest-homolog.json — produção não consulta esse manifesto.
+
+    Override opcional: VERSION_JSON_URL no .env (qualquer canal).
+    Canal: WMS_UPDATE_CHANNEL=production|homolog (default production).
+    """
+    custom = (os.environ.get("VERSION_JSON_URL") or "").strip()
+    if custom:
+        return custom
+
+    channel = (os.environ.get("WMS_UPDATE_CHANNEL") or "production").strip().lower()
+    if channel in ("homolog", "homologacao", "sandbox", "test", "testes"):
+        return VERSION_JSON_URL_HOMOLOG
+    return VERSION_JSON_URL_PRODUCTION
 
 
 def resolve_app_dir():
@@ -567,7 +590,7 @@ def update_env_version(version, build, updated_at):
 
 def get_remote_version():
     try:
-        url = f"{VERSION_JSON_URL}?ts={int(datetime.now().timestamp())}"
+        url = f"{resolve_version_json_url()}?ts={int(datetime.now().timestamp())}"
         res = requests.get(url, timeout=TIMEOUT)
         res.raise_for_status()
         data = res.json()
@@ -823,6 +846,11 @@ def main():
 
         load_env_file(ENV_FILE)
 
+        channel = (os.environ.get("WMS_UPDATE_CHANNEL") or "production").strip()
+        manifest_url = resolve_version_json_url()
+        log(f"📡 Canal WMS_UPDATE_CHANNEL={channel}")
+        log(f"📡 Manifesto remoto: {manifest_url}")
+
         # Autoatualiza o updater e reinicia se necessário (antes do restante)
         update_self()
 
@@ -830,7 +858,9 @@ def main():
         remote_version = get_remote_version()
 
         if not remote_version:
-            raise RuntimeError("Não foi possível obter a versão remota (latest.json)")
+            raise RuntimeError(
+                "Não foi possível obter a versão remota (manifesto de atualização)"
+            )
 
         log(f"💻 Versão local: {local_version['version']} ({local_version['build']})")
         log(f"🌍 Versão remota: {remote_version['version']} ({remote_version['build']})")
